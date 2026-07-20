@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self';" />
+  <title>Sign in to Claude</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #1a1a19;
+      --ink-1: #ffffff;
+      --ink-2: #c3c2b7;
+      --ink-muted: #898781;
+      --accent: #d97757;
+      --accent-ink: #1a1a19;
+      --field: #24241f;
+      --ring: rgba(255, 255, 255, 0.12);
+      --danger: #d03b3b;
+      --good: #0ca30c;
+    }
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: var(--bg);
+      color: var(--ink-1);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      padding: 26px 26px 22px;
+      -webkit-user-select: none;
+      user-select: none;
+    }
+    h1 { font-size: 17px; font-weight: 700; margin-bottom: 6px; }
+    p { font-size: 13px; line-height: 1.5; color: var(--ink-2); margin-bottom: 14px; }
+    ol { font-size: 13px; line-height: 1.6; color: var(--ink-2); margin: 0 0 14px 18px; }
+    ol li { margin-bottom: 4px; }
+    .step-num {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 20px; height: 20px; border-radius: 50%;
+      background: var(--accent); color: var(--accent-ink);
+      font-size: 12px; font-weight: 700; margin-right: 8px; flex: none;
+    }
+    .row { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; }
+    button {
+      font: inherit; font-weight: 600; font-size: 13px;
+      border: none; border-radius: 8px; padding: 10px 14px; cursor: pointer;
+      background: var(--accent); color: var(--accent-ink);
+    }
+    button.secondary { background: transparent; color: var(--ink-2); border: 1px solid var(--ring); }
+    button:disabled { opacity: 0.5; cursor: default; }
+    label { display: block; font-size: 12px; color: var(--ink-muted); margin-bottom: 6px; }
+    input {
+      width: 100%; font: inherit; font-size: 13px;
+      background: var(--field); color: var(--ink-1);
+      border: 1px solid var(--ring); border-radius: 8px; padding: 10px 12px;
+      -webkit-user-select: text; user-select: text;
+    }
+    input:focus { outline: none; border-color: var(--accent); }
+    .hint { font-size: 11px; color: var(--ink-muted); margin-top: 6px; line-height: 1.5; }
+    .status { font-size: 12px; margin-top: 14px; min-height: 16px; line-height: 1.5; }
+    .status.error { color: var(--danger); }
+    .status.ok { color: var(--good); }
+    .status.busy { color: var(--ink-2); }
+    hr { border: none; border-top: 1px solid var(--ring); margin: 18px 0; }
+    .divider-label { font-size: 11px; color: var(--ink-muted); text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Sign in to Claude</h1>
+  <p>This connects the overlay to your Claude account so it can read your usage limits. It opens Claude in your browser — you're likely already signed in there.</p>
+
+  <div class="divider-label">Step 1 — Authorize in your browser</div>
+  <div class="row">
+    <button id="open">Open Claude sign-in</button>
+    <span class="hint" id="open-hint"></span>
+  </div>
+
+  <hr />
+
+  <div class="divider-label">Step 2 — Paste the code</div>
+  <label for="code">After approving, Claude shows a code. Copy it and paste it here:</label>
+  <input id="code" type="text" placeholder="paste code here" autocomplete="off" spellcheck="false" />
+  <div class="hint">The code may look like <code>abc123…#xyz</code> — paste the whole thing.</div>
+  <div class="row" style="margin-top: 14px;">
+    <button id="complete" disabled>Complete sign-in</button>
+    <button id="cancel" class="secondary">Cancel</button>
+  </div>
+
+  <div class="status" id="status"></div>
+  <script src="login.js"></script>
+</body>
+</html>

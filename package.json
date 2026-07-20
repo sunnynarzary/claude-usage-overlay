@@ -1,0 +1,60 @@
+{
+  "name": "claude-usage-overlay",
+  "version": "1.0.1",
+  "description": "Top-edge hover overlay showing Claude Code usage limits (session, weekly, Fable weekly)",
+  "author": "Optima",
+  "main": "main.js",
+  "scripts": {
+    "start": "set ELECTRON_RUN_AS_NODE=&& electron .",
+    "selftest": "set ELECTRON_RUN_AS_NODE=&& electron . --selftest",
+    "icon": "node gen-icon.js",
+    "dist": "set ELECTRON_RUN_AS_NODE=&& node gen-icon.js && electron-builder --win nsis",
+    "publish": "set ELECTRON_RUN_AS_NODE=&& node gen-icon.js && electron-builder --win nsis --publish always"
+  },
+  "devDependencies": {
+    "electron": "^37.0.0",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "ai.optima.claude-usage-overlay",
+    "productName": "Claude Usage Overlay",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "auth.js",
+      "preload.js",
+      "overlay.html",
+      "renderer.js",
+      "login.html",
+      "login.js",
+      "login-preload.js",
+      "assets/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/icon.ico"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "sunnynarzary",
+        "repo": "claude-usage-overlay"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Claude Usage Overlay",
+      "artifactName": "ClaudeUsageOverlay-Setup-${version}.${ext}"
+    }
+  },
+  "dependencies": {
+    "electron-updater": "^6.8.9"
+  }
+}
