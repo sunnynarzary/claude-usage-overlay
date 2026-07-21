@@ -47,16 +47,19 @@ if (!token) {
 const env = { ...process.env, GH_TOKEN: token };
 delete env.ELECTRON_RUN_AS_NODE;
 
-function run(cmd, args) {
-  const r = spawnSync(cmd, args, { stdio: 'inherit', env, cwd: root, shell: true });
+// Pass each step as a single command string (no args array) so Node's shell
+// spawning doesn't emit the DEP0190 "args + shell:true" deprecation warning.
+function run(command) {
+  const r = spawnSync(command, { stdio: 'inherit', env, cwd: root, shell: true });
   if (r.status !== 0) {
-    console.error(`release: step failed -> ${cmd} ${args.join(' ')}`);
+    console.error(`release: step failed -> ${command}`);
     process.exit(r.status || 1);
   }
 }
 
-run('node', ['gen-icon.js']);
-run(path.join('node_modules', '.bin', 'electron-builder'), ['--win', 'nsis', '--publish', 'always']);
-run('node', ['scripts/undraft.js']);
+const builder = path.join(root, 'node_modules', '.bin', 'electron-builder');
+run('node gen-icon.js');
+run(`"${builder}" --win nsis --publish always`);
+run('node scripts/undraft.js');
 
 console.log('release: done.');
