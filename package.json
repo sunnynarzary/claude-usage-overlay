@@ -1,6 +1,6 @@
 {
   "name": "claude-usage-overlay",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Top-edge hover overlay showing Claude Code usage limits (session, weekly, Fable weekly)",
   "author": "Optima",
   "main": "main.js",
