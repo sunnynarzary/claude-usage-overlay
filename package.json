@@ -9,7 +9,9 @@
     "selftest": "set ELECTRON_RUN_AS_NODE=&& electron . --selftest",
     "icon": "node gen-icon.js",
     "dist": "set ELECTRON_RUN_AS_NODE=&& node gen-icon.js && electron-builder --win nsis",
-    "publish": "set ELECTRON_RUN_AS_NODE=&& node gen-icon.js && electron-builder --win nsis --publish always"
+    "publish": "set ELECTRON_RUN_AS_NODE=&& node gen-icon.js && electron-builder --win nsis --publish always",
+    "undraft": "node scripts/undraft.js",
+    "release": "npm run publish && npm run undraft"
   },
   "devDependencies": {
     "electron": "^37.0.0",
