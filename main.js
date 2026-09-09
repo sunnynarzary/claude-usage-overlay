@@ -1,17 +1,25 @@
-const { app, BrowserWindow, screen, Tray, Menu, ipcMain, net, dialog } = require('electron');
+const { app, BrowserWindow, screen, Tray, Menu, ipcMain, net, dialog, shell } = require('electron');
 const path = require('path');
 const auth = require('./auth');
+const codex = require('./codex');
 const { autoUpdater } = require('electron-updater');
 
-const PANEL_WIDTH = 400;
-const PANEL_MAX_HEIGHT = 420;
+const PANEL_WIDTH = 840;
+const PANEL_MAX_HEIGHT = 560;
 const SHOW_THRESHOLD = 2;      // cursor must be within this many px of the top edge to trigger
 const EDGE_STRIP = 10;         // while open, staying within this strip keeps it open
 const HIDE_DELAY_MS = 0;       // hide as soon as the cursor leaves (0 = instant)
 const CURSOR_POLL_MS = 30;
-const STALE_MS = 30_000;       // refetch on show if data older than this
-const VISIBLE_REFRESH_MS = 60_000;
-const HIDDEN_REFRESH_MS = 5 * 60_000;
+// The /api/oauth/usage endpoint is a read-only stats endpoint with its own
+// (undocumented, strict) rate limit — NOT the Messages API tier limits. It
+// rate-limits aggressively and, once tripped, can stay 429 for hours (see
+// anthropics/claude-code #31021, #31637, #30930). Usage numbers only move every
+// few hours, so polling fast buys nothing and risks a persistent 429. Keep the
+// cadence slow and lazy: fetch on demand (hover), not on a tight timer.
+const STALE_MS = 5 * 60_000;   // refetch on show only if data older than 5 min
+const TICK_MS = 60_000;        // how often the poll loop wakes (gated by staleness below)
+const VISIBLE_REFRESH_MS = 5 * 60_000;   // while pinned open, refresh at most every 5 min
+const HIDDEN_REFRESH_MS = 30 * 60_000;   // while hidden, refresh at most every 30 min
 
 const USAGE_URL = 'https://api.anthropic.com/api/oauth/usage';
 
@@ -22,8 +30,17 @@ let panelVisible = false;
 let hideTimer = null;
 let contentHeight = 320;
 let cached = null;
+let claudeCached = null;
+let codexCached = null;
 let lastFetchAt = 0;
+let codexLastFetchAt = 0;
 let fetchInFlight = false;
+let codexFetchInFlight = false;
+let claudeAuth = null;
+let claudeError = null;
+let codexError = null;
+let backoffUntil = 0;   // epoch ms; while in the future, suppress usage fetches (429/529)
+let consecutive429 = 0; // escalates the backoff window across repeated rate-limits
 let signInSession = null; // { verifier, state } while a sign-in is in progress
 let authState = { status: 'unknown' }; // last known auth status, for the tray
 let manualUpdateCheck = false; // true while a user-initiated update check is in flight
@@ -84,6 +101,31 @@ function shapeUsage(raw, plan) {
   return { metrics, extra, plan, fetchedAt: Date.now() };
 }
 
+// Parse a Retry-After header (delta-seconds or HTTP-date) into ms from now.
+// Falls back to `fallbackMs` when absent/unparseable. Floors at 60s because this
+// endpoint is known to send a bogus `Retry-After: 0` (anthropics/claude-code
+// #30930) — honoring it literally would just hammer the limit and prolong it.
+function retryAfterMs(res, fallbackMs) {
+  const raw = res.headers.get('retry-after');
+  let ms = fallbackMs;
+  if (raw) {
+    const secs = Number(raw);
+    if (Number.isFinite(secs)) {
+      ms = secs * 1000;
+    } else {
+      const when = Date.parse(raw);
+      if (Number.isFinite(when)) ms = when - Date.now();
+    }
+  }
+  return Math.min(Math.max(ms, 60_000), 30 * 60_000); // 60s .. 30m
+}
+
+function fmtWait(ms) {
+  const secs = Math.ceil(ms / 1000);
+  if (secs < 90) return `${secs}s`;
+  return `${Math.round(secs / 60)} min`;
+}
+
 async function callUsage(token) {
   return net.fetch(USAGE_URL, {
     headers: {
@@ -95,12 +137,60 @@ async function callUsage(token) {
 
 function reportAuth(result) {
   authState = result;
+  claudeAuth = result;
   updateTrayMenu();
-  send('usage-needs-auth', { reason: result.reason, managedBy: result.managedBy });
+  publishUsage();
+}
+
+function publishUsage() {
+  const providers = [];
+  if (claudeCached) providers.push({ id: 'claude', name: 'Claude', ...claudeCached });
+  else if (claudeAuth) providers.push({ id: 'claude', name: 'Claude', status: 'Sign in with Claude to see usage limits.' });
+  else if (claudeError) providers.push({ id: 'claude', name: 'Claude', status: claudeError });
+  if (codexCached) providers.push(codexCached);
+  else if (codexError) providers.push({ id: 'chatgpt', name: 'ChatGPT / Codex', status: codexError });
+  cached = {
+    providers,
+    footer: claudeCached?.extra
+      ? 'Extra credits $' + claudeCached.extra.used.toFixed(2) + ' of $' + claudeCached.extra.limit.toFixed(2)
+      : codexCached?.footer || '',
+    fetchedAt: Date.now(),
+  };
+  send('usage-data', cached);
+}
+async function fetchCodexUsage(force = false) {
+  if (codexFetchInFlight || (!force && Date.now() - codexLastFetchAt < STALE_MS)) return;
+  codexFetchInFlight = true;
+  try {
+    codexCached = await codex.getRateLimits();
+    codexError = null;
+    codexLastFetchAt = Date.now();
+  } catch (error) {
+    const detail = String(error?.message || error || 'Unknown error');
+    codexError = detail === 'Codex CLI is not installed'
+      ? 'Codex CLI is not installed. Install Codex or set CODEX_CLI_PATH to its executable.'
+      : `Codex usage could not load: ${detail}`;
+    console.error('Codex usage fetch failed:', detail);
+  } finally {
+    codexFetchInFlight = false;
+    publishUsage();
+  }
+}
+
+function fetchAllUsage(force = false) {
+  return Promise.all([fetchUsage(force), fetchCodexUsage(force)]);
 }
 
 async function fetchUsage(force = false) {
   if (fetchInFlight) return;
+  // While rate-limited, stop hitting the endpoint — hammering only extends the
+  // window. Surface remaining time; the poll loop retries once it clears.
+  if (Date.now() < backoffUntil) {
+    claudeError = `Usage is rate limited - retrying in ${fmtWait(backoffUntil - Date.now())}`;
+    publishUsage();
+    send('usage-error', `Rate limited - retrying in ${fmtWait(backoffUntil - Date.now())}`);
+    return;
+  }
   if (!force && Date.now() - lastFetchAt < STALE_MS) return;
   fetchInFlight = true;
   try {
@@ -125,20 +215,44 @@ async function fetchUsage(force = false) {
       auth1 = auth2;
     }
 
+    // Rate limited / overloaded: honor Retry-After and back off so we stop
+    // hammering. Cached data (if any) stays on screen via the renderer.
+    if (res.status === 429 || res.status === 529) {
+      // Escalate: 5m, 10m, 20m, capped at 30m. This endpoint can stay 429 for
+      // hours, so retrying on a fixed short interval just wastes requests.
+      consecutive429 += 1;
+      const escalated = 5 * 60_000 * 2 ** (consecutive429 - 1);
+      const wait = retryAfterMs(res, escalated);
+      backoffUntil = Date.now() + wait;
+      claudeError = `Usage is rate limited - retrying in ${fmtWait(wait)}`;
+      publishUsage();
+      send('usage-error', `Rate limited - retrying in ${fmtWait(wait)}`);
+      return;
+    }
+
     if (!res.ok) {
+      claudeError = `Usage API returned ${res.status}`;
+      publishUsage();
       send('usage-error', `Usage API returned ${res.status}`);
       return;
     }
 
+    backoffUntil = 0;
+    consecutive429 = 0;
+
     const data = await res.json();
     const plan = (auth1.oauth && auth1.oauth.subscriptionType) || null;
-    cached = shapeUsage(data, plan);
-    cached.managedBy = auth1.managedBy;
+    claudeCached = shapeUsage(data, plan);
+    claudeCached.managedBy = auth1.managedBy;
+    claudeAuth = null;
+    claudeError = null;
     lastFetchAt = Date.now();
     authState = { status: 'ok', managedBy: auth1.managedBy };
     updateTrayMenu();
-    send('usage-data', cached);
+    publishUsage();
   } catch (err) {
+    claudeError = `Usage could not load: ${String(err.message || err)}`;
+    publishUsage();
     send('usage-error', String(err.message || err));
   } finally {
     fetchInFlight = false;
@@ -192,7 +306,7 @@ function showPanel(display) {
   panelVisible = true;
   clearHideTimer();
   send('panel-visibility', true); // CSS .in fades the panel in
-  if (Date.now() - lastFetchAt > STALE_MS) fetchUsage(true);
+  if (Date.now() - lastFetchAt > STALE_MS || Date.now() - codexLastFetchAt > STALE_MS) fetchAllUsage(true);
 }
 
 function hidePanel() {
@@ -261,10 +375,10 @@ function updateTrayMenu() {
       label: 'Show usage now',
       click: () => {
         showPanel(screen.getPrimaryDisplay());
-        fetchUsage(true);
+        fetchAllUsage(true);
       },
     },
-    { label: 'Refresh', click: () => fetchUsage(true) },
+    { label: 'Refresh', click: () => fetchAllUsage(true) },
     { label: 'Check for updates…', click: () => checkForUpdatesManual() },
   ];
   if (signedOut) {
@@ -289,11 +403,11 @@ function updateTrayMenu() {
 
 function createTray() {
   tray = new Tray(path.join(__dirname, 'assets', 'icon.png'));
-  tray.setToolTip('Claude Usage Overlay — hover the top edge of the screen');
+  tray.setToolTip('AI Usage Overlay - hover the top edge of the screen');
   updateTrayMenu();
   tray.on('click', () => {
     showPanel(screen.getPrimaryDisplay());
-    fetchUsage(true);
+    fetchAllUsage(true);
   });
 }
 
@@ -426,7 +540,7 @@ ipcMain.handle('sign-in:complete', async (_e, code) => {
     signInSession = null;
     if (loginWin && !loginWin.isDestroyed()) loginWin.close();
     lastFetchAt = 0;
-    await fetchUsage(true);
+    await fetchAllUsage(true);
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
@@ -437,10 +551,13 @@ ipcMain.handle('sign-in:complete', async (_e, code) => {
 
 ipcMain.on('usage-request', () => {
   if (cached) send('usage-data', cached);
-  fetchUsage();
+  fetchAllUsage();
 });
 
 ipcMain.on('open-sign-in', () => openLoginWindow());
+
+// Easter egg: clicking the "Claude Usage" title runs a manual update check.
+ipcMain.on('check-for-updates', () => checkForUpdatesManual());
 
 ipcMain.on('content-size', (_e, height) => {
   const h = Math.max(120, Math.min(Math.ceil(height), PANEL_MAX_HEIGHT));
@@ -485,11 +602,19 @@ if (!isSelftest && !app.requestSingleInstanceLock()) {
     createTray();
     startCursorWatch();
     setupAutoUpdater();
-    fetchUsage(true);
+    fetchAllUsage(true);
+    // Wake every TICK_MS but actually fetch only when data is stale (or a 429
+    // backoff has expired) — keeps requests to the endpoint rare while letting
+    // a cleared backoff resume promptly.
     setInterval(() => {
-      if (panelVisible) fetchUsage();
-      else if (Date.now() - lastFetchAt > HIDDEN_REFRESH_MS) fetchUsage();
-    }, VISIBLE_REFRESH_MS);
+      const claudeAge = Date.now() - lastFetchAt;
+      const codexAge = Date.now() - codexLastFetchAt;
+      if (panelVisible) {
+        if (claudeAge > VISIBLE_REFRESH_MS || codexAge > VISIBLE_REFRESH_MS) fetchAllUsage(true);
+      } else if (claudeAge > HIDDEN_REFRESH_MS || codexAge > HIDDEN_REFRESH_MS) {
+        fetchAllUsage(true);
+      }
+    }, TICK_MS);
     win.webContents.once('did-finish-load', () => {
       console.log('overlay ready');
       // Warm-up: composite the window now (fully transparent — the panel has no

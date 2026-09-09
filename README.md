@@ -1,12 +1,13 @@
-# Claude Usage Overlay
+# AI Usage Overlay
 
-A Windows overlay that shows your Claude Code usage limits — **Session (5-hour)**, **Weekly (all models)**, and **Weekly · Fable** — when you hover your mouse at the **top edge of the screen**, over any app including fullscreen ones. Move the mouse away and it slides back up.
+A Windows overlay that shows your Claude and ChatGPT/Codex usage when you hover your mouse at the **top edge of the screen**, over any app including fullscreen ones. Move the mouse away and it slides back up.
 
 ## How it works
 
 - A background Electron tray app polls the cursor position. Touching the top edge of any display slides the panel down on that display; moving off the top edge hides it instantly.
-- Usage data comes from Anthropic's OAuth usage endpoint. The token is stored in `~/.claude/.credentials.json` and used only to call that endpoint — nothing is sent anywhere else, and nothing is logged.
-- Data refreshes every 60 s while the panel is open, every 5 min in the background, and immediately when the panel opens with stale data.
+- Claude usage data comes from Anthropic's OAuth usage endpoint. Its token remains in `~/.claude/.credentials.json` and is used only for that endpoint.
+- ChatGPT/Codex usage comes from the locally installed Codex client's read-only account rate-limit endpoint; no token is read or stored.
+- Data refreshes when the panel opens with stale data, at most every 5 minutes while visible, and at most every 30 minutes in the background.
 
 ## Sign in
 
@@ -19,7 +20,7 @@ The overlay auto-detects which case you're in (by whether the Claude Code CLI is
 
 ## Install (share this with a colleague)
 
-Hand them **`dist\ClaudeUsageOverlay-Setup-1.0.0.exe`** — a standalone Windows installer. Double-clicking it installs the app (Start-menu + desktop shortcut) with no need for Node.js or this source folder.
+Hand them **`dist\AIUsageOverlay-Setup-1.2.0.exe`** — a standalone Windows installer. Double-clicking it installs the app (Start-menu + desktop shortcut) with no need for Node.js or this source folder.
 
 Requirements on their machine:
 - **Windows** (x64).

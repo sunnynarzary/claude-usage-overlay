@@ -1,7 +1,7 @@
 {
-  "name": "claude-usage-overlay",
-  "version": "1.0.2",
-  "description": "Top-edge hover overlay showing Claude Code usage limits (session, weekly, Fable weekly)",
+  "name": "ai-usage-overlay",
+  "version": "1.2.0",
+  "description": "Top-edge hover overlay showing Claude and ChatGPT/Codex usage",
   "author": "Optima",
   "main": "main.js",
   "scripts": {
@@ -19,13 +19,14 @@
   },
   "build": {
     "appId": "ai.optima.claude-usage-overlay",
-    "productName": "Claude Usage Overlay",
+    "productName": "AI Usage Overlay",
     "directories": {
       "output": "dist"
     },
     "files": [
       "main.js",
       "auth.js",
+      "codex.js",
       "preload.js",
       "overlay.html",
       "renderer.js",
@@ -52,8 +53,8 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Claude Usage Overlay",
-      "artifactName": "ClaudeUsageOverlay-Setup-${version}.${ext}"
+      "shortcutName": "AI Usage Overlay",
+      "artifactName": "AIUsageOverlay-Setup-${version}.${ext}"
     }
   },
   "dependencies": {

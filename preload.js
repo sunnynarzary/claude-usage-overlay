@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld('overlay', {
   onVisibility: (cb) => ipcRenderer.on('panel-visibility', (_e, visible) => cb(visible)),
   requestUsage: () => ipcRenderer.send('usage-request'),
   openSignIn: () => ipcRenderer.send('open-sign-in'),
+  checkForUpdates: () => ipcRenderer.send('check-for-updates'),
   reportHeight: (h) => ipcRenderer.send('content-size', h),
 });
